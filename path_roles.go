@@ -45,6 +45,10 @@ type roleEntry struct {
 	GroupMembershipIDs         []string `json:"group_membership_ids"`
 	ServicePrincipalObjectID   string   `json:"sp_object_id"`
 	ManagedApplicationObjectID string   `json:"managed_application_object_id"`
+
+	// Azure Key Vault storage options
+	KeyVaultPath       string `json:"key_vault_path"`
+	KeyVaultSecretName string `json:"key_vault_secret_name"`
 }
 
 // AzureRole is an Azure Role (https://docs.microsoft.com/en-us/azure/role-based-access-control/overview) applied
@@ -120,6 +124,14 @@ func pathsRole(b *azureSecretBackend) []*framework.Path {
 					Type:        framework.TypeBool,
 					Description: "Persist the app between generated credentials. Useful if the app needs to maintain owner ship of resources it creates",
 					Default:     false,
+				},
+				"key_vault_path": {
+					Type:        framework.TypeString,
+					Description: "The URL of the Azure Key Vault in which to store generated service principal credentials (e.g. https://myvault.vault.azure.net/).",
+				},
+				"key_vault_secret_name": {
+					Type:        framework.TypeString,
+					Description: "The name of the secret within the Azure Key Vault in which to store generated credentials. Defaults to the role name if not set.",
 				},
 			},
 			Callbacks: map[logical.Operation]framework.OperationFunc{
@@ -278,6 +290,15 @@ func (b *azureSecretBackend) pathRoleUpdate(ctx context.Context, req *logical.Re
 		if role.PermanentlyDelete {
 			return logical.ErrorResponse("permanently_delete must be false if application_object_id is provided"), nil
 		}
+	}
+
+	// update Key Vault storage options if provided
+	if keyVaultPath, ok := d.GetOk("key_vault_path"); ok {
+		role.KeyVaultPath = keyVaultPath.(string)
+	}
+
+	if keyVaultSecretName, ok := d.GetOk("key_vault_secret_name"); ok {
+		role.KeyVaultSecretName = keyVaultSecretName.(string)
 	}
 
 	// update and verify Application Object ID if provided
@@ -553,6 +574,8 @@ func (b *azureSecretBackend) pathRoleRead(ctx context.Context, req *logical.Requ
 			"persist_app":           r.PersistApp,
 			"sign_in_audience":      r.SignInAudience,
 			"tags":                  r.Tags,
+			"key_vault_path":        r.KeyVaultPath,
+			"key_vault_secret_name": r.KeyVaultSecretName,
 		},
 	}
 	return resp, nil

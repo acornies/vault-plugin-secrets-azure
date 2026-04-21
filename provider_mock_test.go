@@ -25,6 +25,7 @@ type mockProvider struct {
 	servicePrincipals              map[string]bool
 	deletedObjects                 map[string]bool
 	passwords                      map[string]string
+	keyVaultSecrets                map[string]string // "vaultURL|secretName" -> value
 	failNextCreateApplication      bool
 	failUnassignRoles              bool
 	failNextCreateServicePrincipal bool
@@ -51,6 +52,7 @@ func newMockProvider() AzureProvider {
 		servicePrincipals: make(map[string]bool),
 		deletedObjects:    make(map[string]bool),
 		passwords:         make(map[string]string),
+		keyVaultSecrets:   make(map[string]string),
 	}
 }
 
@@ -318,4 +320,32 @@ func (m *mockProvider) ListGroups(_ context.Context, filter string) ([]api.Group
 
 	return []api.Group{}, nil
 
+}
+
+// SetKeyVaultSecret stores a secret in the mock Key Vault store.
+func (m *mockProvider) SetKeyVaultSecret(_ context.Context, vaultURL, secretName, value string) error {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+
+	key := vaultURL + "|" + secretName
+	m.keyVaultSecrets[key] = value
+	return nil
+}
+
+// keyVaultSecretExists checks whether a secret has been stored in the mock Key Vault.
+func (m *mockProvider) keyVaultSecretExists(vaultURL, secretName string) bool {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+
+	_, ok := m.keyVaultSecrets[vaultURL+"|"+secretName]
+	return ok
+}
+
+// getKeyVaultSecret retrieves a stored secret value from the mock Key Vault.
+func (m *mockProvider) getKeyVaultSecret(vaultURL, secretName string) (string, bool) {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+
+	v, ok := m.keyVaultSecrets[vaultURL+"|"+secretName]
+	return v, ok
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v2"
+	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets"
 	"github.com/hashicorp/go-cleanhttp"
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/vault-plugin-secrets-azure/api"
@@ -38,6 +39,7 @@ type AzureProvider interface {
 	DeleteRoleAssignmentByID(ctx context.Context, roleID string) (armauthorization.RoleAssignmentsClientDeleteByIDResponse, error)
 	ListRoleDefinitions(ctx context.Context, scope string, filter string) (result []*armauthorization.RoleDefinition, err error)
 	GetRoleDefinitionByID(ctx context.Context, roleID string) (result armauthorization.RoleDefinitionsClientGetByIDResponse, err error)
+	SetKeyVaultSecret(ctx context.Context, vaultURL, secretName, value string) error
 }
 
 var _ AzureProvider = (*provider)(nil)
@@ -47,6 +49,7 @@ var _ AzureProvider = (*provider)(nil)
 // at this layer, the response signature may different from the Azure signature.
 type provider struct {
 	settings *clientSettings
+	cred     azcore.TokenCredential
 
 	appClient    api.ApplicationsClient
 	spClient     api.ServicePrincipalClient
@@ -82,6 +85,7 @@ func newAzureProvider(ctx context.Context, logger hclog.Logger, sys logical.Syst
 	}
 
 	p := &provider{
+		cred:         cred,
 		appClient:    msGraphAppClient,
 		spClient:     msGraphAppClient,
 		groupsClient: msGraphAppClient,
@@ -283,4 +287,17 @@ func (p *provider) GetGroup(ctx context.Context, objectID string) (result api.Gr
 // ListGroups gets list of groups for the current tenant.
 func (p *provider) ListGroups(ctx context.Context, filter string) (result []api.Group, err error) {
 	return p.groupsClient.ListGroups(ctx, filter)
+}
+
+// SetKeyVaultSecret stores a secret value in the specified Azure Key Vault.
+func (p *provider) SetKeyVaultSecret(ctx context.Context, vaultURL, secretName, value string) error {
+	client, err := azsecrets.NewClient(vaultURL, p.cred, nil)
+	if err != nil {
+		return fmt.Errorf("error creating Key Vault client: %w", err)
+	}
+	_, err = client.SetSecret(ctx, secretName, azsecrets.SetSecretParameters{Value: &value}, nil)
+	if err != nil {
+		return fmt.Errorf("error setting Key Vault secret: %w", err)
+	}
+	return nil
 }

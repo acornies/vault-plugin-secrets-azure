@@ -5,6 +5,7 @@ package azuresecrets
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -725,6 +726,139 @@ func TestCredentialReadProviderError(t *testing.T) {
 	if err == nil {
 		t.Fatal("Expected error, got nil")
 	}
+}
+
+func TestSPReadWithKeyVault(t *testing.T) {
+	b, s := getTestBackendMocked(t, true)
+
+	const testVaultURL = "https://myvault.vault.azure.net/"
+
+	// Dynamic SP with key_vault_path and explicit secret name
+	t.Run("Dynamic SP with key_vault_path and secret name", func(t *testing.T) {
+		name := generateUUID()
+		role := map[string]interface{}{
+			"azure_roles": encodeJSON([]AzureRole{
+				{
+					RoleName: "Owner",
+					RoleID:   "/subscriptions/FAKE_SUB_ID/providers/Microsoft.Authorization/roleDefinitions/FAKE_ROLE-Owner",
+					Scope:    "/subscriptions/ce7d1612-67c1-4dc6-8d81-4e0a432e696b",
+				},
+			}),
+			"key_vault_path":        testVaultURL,
+			"key_vault_secret_name": "my-sp-secret",
+		}
+		testRoleCreate(t, b, s, name, role)
+
+		resp, err := b.HandleRequest(context.Background(), &logical.Request{
+			Operation: logical.ReadOperation,
+			Path:      "creds/" + name,
+			Storage:   s,
+		})
+
+		assertErrorIsNil(t, err)
+		if resp.IsError() {
+			t.Fatalf("expected no response error, actual:%#v", resp.Error())
+		}
+
+		client, err := b.getClient(context.Background(), s)
+		assertErrorIsNil(t, err)
+
+		mp := client.provider.(*mockProvider)
+		if !mp.keyVaultSecretExists(testVaultURL, "my-sp-secret") {
+			t.Fatal("expected Key Vault secret to be stored, but it was not found")
+		}
+
+		secretValue, _ := mp.getKeyVaultSecret(testVaultURL, "my-sp-secret")
+		if secretValue == "" {
+			t.Fatal("expected Key Vault secret value to be non-empty")
+		}
+
+		// Verify the secret value contains expected credential fields
+		var creds map[string]string
+		if err := json.Unmarshal([]byte(secretValue), &creds); err != nil {
+			t.Fatalf("Key Vault secret is not valid JSON: %v", err)
+		}
+		if creds["client_id"] != resp.Data["client_id"] {
+			t.Fatalf("Key Vault client_id mismatch: got %q, want %q", creds["client_id"], resp.Data["client_id"])
+		}
+		if creds["client_secret"] != resp.Data["client_secret"] {
+			t.Fatal("Key Vault client_secret does not match credential response")
+		}
+	})
+
+	// Dynamic SP with key_vault_path but no explicit secret name (defaults to role name)
+	t.Run("Dynamic SP key_vault_secret_name defaults to role name", func(t *testing.T) {
+		name := generateUUID()
+		role := map[string]interface{}{
+			"azure_roles": encodeJSON([]AzureRole{
+				{
+					RoleName: "Contributor",
+					RoleID:   "/subscriptions/FAKE_SUB_ID/providers/Microsoft.Authorization/roleDefinitions/FAKE_ROLE-Contributor",
+					Scope:    "/subscriptions/ce7d1612-67c1-4dc6-8d81-4e0a432e696b",
+				},
+			}),
+			"key_vault_path": testVaultURL,
+		}
+		testRoleCreate(t, b, s, name, role)
+
+		resp, err := b.HandleRequest(context.Background(), &logical.Request{
+			Operation: logical.ReadOperation,
+			Path:      "creds/" + name,
+			Storage:   s,
+		})
+
+		assertErrorIsNil(t, err)
+		if resp.IsError() {
+			t.Fatalf("expected no response error, actual:%#v", resp.Error())
+		}
+
+		client, err := b.getClient(context.Background(), s)
+		assertErrorIsNil(t, err)
+
+		mp := client.provider.(*mockProvider)
+		if !mp.keyVaultSecretExists(testVaultURL, name) {
+			t.Fatalf("expected Key Vault secret named %q (role name) to be stored, but it was not found", name)
+		}
+	})
+
+	// Static SP with key_vault_path
+	t.Run("Static SP with key_vault_path", func(t *testing.T) {
+		name := generateUUID()
+		role := map[string]interface{}{
+			"application_object_id": testStaticSPAppObjID,
+			"key_vault_path":        testVaultURL,
+			"key_vault_secret_name": "static-sp-secret",
+		}
+		testRoleCreate(t, b, s, name, role)
+
+		resp, err := b.HandleRequest(context.Background(), &logical.Request{
+			Operation: logical.ReadOperation,
+			Path:      "creds/" + name,
+			Storage:   s,
+		})
+
+		assertErrorIsNil(t, err)
+		if resp.IsError() {
+			t.Fatalf("expected no response error, actual:%#v", resp.Error())
+		}
+
+		client, err := b.getClient(context.Background(), s)
+		assertErrorIsNil(t, err)
+
+		mp := client.provider.(*mockProvider)
+		if !mp.keyVaultSecretExists(testVaultURL, "static-sp-secret") {
+			t.Fatal("expected Key Vault secret to be stored for static SP, but it was not found")
+		}
+
+		secretValue, _ := mp.getKeyVaultSecret(testVaultURL, "static-sp-secret")
+		var creds map[string]string
+		if err := json.Unmarshal([]byte(secretValue), &creds); err != nil {
+			t.Fatalf("Key Vault secret is not valid JSON: %v", err)
+		}
+		if creds["client_id"] != resp.Data["client_id"] {
+			t.Fatalf("Key Vault client_id mismatch: got %q, want %q", creds["client_id"], resp.Data["client_id"])
+		}
+	})
 }
 
 // TestRoleAssignmentWALRollback tests rolling back any

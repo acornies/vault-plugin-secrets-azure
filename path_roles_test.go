@@ -50,6 +50,8 @@ func TestRoleCreate(t *testing.T) {
 			"persist_app":           false,
 			"sign_in_audience":      "AzureADMyOrg",
 			"tags":                  []string{"project:vault_test"},
+			"key_vault_path":        "",
+			"key_vault_secret_name": "",
 		}
 
 		spRole2 := map[string]interface{}{
@@ -81,6 +83,8 @@ func TestRoleCreate(t *testing.T) {
 			"persist_app":           false,
 			"sign_in_audience":      "AzureADMultipleOrgs",
 			"tags":                  []string{"project:vault_test"},
+			"key_vault_path":        "",
+			"key_vault_secret_name": "",
 		}
 
 		// Verify basic updates of the name role
@@ -209,6 +213,8 @@ func TestRoleCreate(t *testing.T) {
 			"tags":                  []string{"environment:production"},
 			"permanently_delete":    false,
 			"persist_app":           false,
+			"key_vault_path":        "",
+			"key_vault_secret_name": "",
 		}
 
 		name := generateUUID()
@@ -246,6 +252,8 @@ func TestRoleCreate(t *testing.T) {
 		testRole["max_ttl"] = int64(0)
 		testRole["explicit_max_ttl"] = int64(0)
 		testRole["permanently_delete"] = false
+		testRole["key_vault_path"] = ""
+		testRole["key_vault_secret_name"] = ""
 
 		resp, err := testRoleRead(t, b, s, name)
 		assertErrorIsNil(t, err)
@@ -528,6 +536,63 @@ func TestRoleCreate(t *testing.T) {
 		}
 	})
 
+}
+
+func TestRoleKeyVaultFields(t *testing.T) {
+	b, s := getTestBackendMocked(t, true)
+
+	t.Run("key_vault_path and key_vault_secret_name are stored and returned", func(t *testing.T) {
+		role := map[string]interface{}{
+			"azure_roles": compactJSON(`[
+				{
+					"role_name": "Owner",
+					"role_id": "/subscriptions/FAKE_SUB_ID/providers/Microsoft.Authorization/roleDefinitions/FAKE_ROLE-Owner",
+					"scope":  "test_scope_1"
+				}
+			]`),
+			"key_vault_path":        "https://myvault.vault.azure.net/",
+			"key_vault_secret_name": "my-secret",
+		}
+
+		name := generateUUID()
+		testRoleCreate(t, b, s, name, role)
+
+		resp, err := testRoleRead(t, b, s, name)
+		assertErrorIsNil(t, err)
+
+		if resp.Data["key_vault_path"] != "https://myvault.vault.azure.net/" {
+			t.Fatalf("expected key_vault_path=%q, got %q", "https://myvault.vault.azure.net/", resp.Data["key_vault_path"])
+		}
+		if resp.Data["key_vault_secret_name"] != "my-secret" {
+			t.Fatalf("expected key_vault_secret_name=%q, got %q", "my-secret", resp.Data["key_vault_secret_name"])
+		}
+	})
+
+	t.Run("key_vault_path only (no secret name)", func(t *testing.T) {
+		role := map[string]interface{}{
+			"azure_roles": compactJSON(`[
+				{
+					"role_name": "Contributor",
+					"role_id": "/subscriptions/FAKE_SUB_ID/providers/Microsoft.Authorization/roleDefinitions/FAKE_ROLE-Contributor",
+					"scope":  "test_scope_1"
+				}
+			]`),
+			"key_vault_path": "https://othervault.vault.azure.net/",
+		}
+
+		name := generateUUID()
+		testRoleCreate(t, b, s, name, role)
+
+		resp, err := testRoleRead(t, b, s, name)
+		assertErrorIsNil(t, err)
+
+		if resp.Data["key_vault_path"] != "https://othervault.vault.azure.net/" {
+			t.Fatalf("expected key_vault_path=%q, got %q", "https://othervault.vault.azure.net/", resp.Data["key_vault_path"])
+		}
+		if resp.Data["key_vault_secret_name"] != "" {
+			t.Fatalf("expected key_vault_secret_name to be empty, got %q", resp.Data["key_vault_secret_name"])
+		}
+	})
 }
 
 func TestRoleCreateBad(t *testing.T) {

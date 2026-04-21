@@ -5,6 +5,7 @@ package azuresecrets
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -188,6 +189,12 @@ func (b *azureSecretBackend) createSPSecret(ctx context.Context, s logical.Stora
 		"key_end_date":         endDate.Format(time.RFC3339Nano),
 	}
 
+	if role.KeyVaultPath != "" {
+		if err := storeCredentialsInKeyVault(ctx, c, role.KeyVaultPath, role.KeyVaultSecretName, roleName, appID, password); err != nil {
+			return nil, fmt.Errorf("error storing credentials in Key Vault: %w", err)
+		}
+	}
+
 	return b.Secret(SecretTypeSP).Response(data, internalData), nil
 }
 
@@ -217,6 +224,12 @@ func (b *azureSecretBackend) createStaticSPSecret(ctx context.Context, c *client
 		"key_id":        keyID,
 		"key_end_date":  endDate.Format(time.RFC3339Nano),
 		"role":          roleName,
+	}
+
+	if role.KeyVaultPath != "" {
+		if err := storeCredentialsInKeyVault(ctx, c, role.KeyVaultPath, role.KeyVaultSecretName, roleName, role.ApplicationID, password); err != nil {
+			return nil, fmt.Errorf("error storing credentials in Key Vault: %w", err)
+		}
 	}
 
 	return b.Secret(SecretTypeStaticSP).Response(data, internalData), nil
@@ -361,6 +374,31 @@ func (b *azureSecretBackend) staticSPRevoke(ctx context.Context, req *logical.Re
 	defer lock.Unlock()
 
 	return nil, c.deleteAppPassword(ctx, appObjectID, keyIDRaw.(string))
+}
+
+// storeCredentialsInKeyVault serializes the client_id and client_secret as JSON
+// and stores them as a secret in the specified Azure Key Vault. The secret name
+// defaults to roleName when keyVaultSecretName is empty.
+func storeCredentialsInKeyVault(ctx context.Context, c *client, vaultURL, keyVaultSecretName, roleName, clientID, clientSecret string) error {
+	secretName := keyVaultSecretName
+	if secretName == "" {
+		secretName = roleName
+	}
+
+	payload := struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+	}{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+	}
+
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("error marshaling credentials: %w", err)
+	}
+
+	return c.provider.SetKeyVaultSecret(ctx, vaultURL, secretName, string(encoded))
 }
 
 const pathServicePrincipalHelpSyn = `
